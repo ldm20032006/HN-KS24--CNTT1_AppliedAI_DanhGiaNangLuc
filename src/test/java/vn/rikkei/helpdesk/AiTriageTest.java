@@ -37,7 +37,10 @@ import vn.rikkei.helpdesk.ticket.TicketRepository;
 @Transactional
 class AiTriageTest {
 
-    private record FakeReply(int statusCode, String body) {
+    private record FakeReply(int statusCode, String body, Map<String, String> headers) {
+        FakeReply(int statusCode, String body) {
+            this(statusCode, body, Map.of());
+        }
     }
 
     private static HttpServer server;
@@ -62,6 +65,7 @@ class AiTriageTest {
                 FakeReply reply = responder.apply(callNum);
                 byte[] bytes = reply.body().getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "application/json; charset=UTF-8");
+                reply.headers().forEach((k, v) -> exchange.getResponseHeaders().set(k, v));
                 exchange.sendResponseHeaders(reply.statusCode(), bytes.length);
                 try (OutputStream os = exchange.getResponseBody()) {
                     os.write(bytes);
@@ -370,5 +374,39 @@ class AiTriageTest {
         String draft = objectMapper.readTree(responseBody).get("replyDraft").asText();
         assertThat(draft).hasSize(1000);
         assertThat(draft).isEqualTo("X".repeat(1000));
+    }
+
+    @Test
+    void j_429VoiRetryAfter1ThuLai1LanThanhCong() throws Exception {
+        responder = call -> call == 1
+                ? new FakeReply(429, "{\"error\":\"rate limited\"}", Map.of("Retry-After", "1"))
+                : okCompletion("{\"category\":\"BILLING\",\"priority\":\"MEDIUM\",\"articleIds\":[],\"replyDraft\":\"Đã xử lý sau khi thử lại\"}");
+
+        long startMs = System.currentTimeMillis();
+        mvc.perform(post("/api/ai/triage")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(triageRequestJson("Kiểm tra lỗi 429 thử lại", "Đơn hàng bị tính sai phí vận chuyển.")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.category").value("BILLING"))
+                .andExpect(jsonPath("$.priority").value("MEDIUM"))
+                .andExpect(jsonPath("$.replyDraft").value("Đã xử lý sau khi thử lại"));
+
+        long elapsedMs = System.currentTimeMillis() - startMs;
+        assertThat(requestCount.get()).isEqualTo(2);
+        assertThat(elapsedMs).isGreaterThanOrEqualTo(900L);
+    }
+
+    @Test
+    void k_429HaiLanLienTiepTra503() throws Exception {
+        responder = call -> new FakeReply(429, "{\"error\":\"still limited\"}", Map.of("Retry-After", "invalid"));
+
+        mvc.perform(post("/api/ai/triage")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(triageRequestJson("Kiểm tra lỗi 429 lặp lại", "Không nhận được mã xác nhận OTP.")))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.status").value(503))
+                .andExpect(jsonPath("$.error").value("AI_UNAVAILABLE"));
+
+        assertThat(requestCount.get()).isEqualTo(2);
     }
 }

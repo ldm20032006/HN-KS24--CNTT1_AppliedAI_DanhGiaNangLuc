@@ -40,7 +40,8 @@ public class TriageService {
 
         for (int attempt = 1; attempt <= 2; attempt++) {
             try {
-                String content = llmClient.chatCompletion(systemPrompt, userPrompt);
+                // Chỉ cho phép retry 429 ở lần đầu để độc lập với retry JSON hỏng, tránh cộng dồn nhiều lần gọi
+                String content = llmClient.chatCompletion(systemPrompt, userPrompt, attempt == 1);
                 return sanitizer.sanitize(content, articlesById, llmClient.getModel());
             } catch (BadAiOutputException ex) {
                 if (attempt == 2) {

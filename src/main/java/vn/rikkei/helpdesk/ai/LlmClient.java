@@ -57,13 +57,35 @@ public class LlmClient {
     }
 
     public String chatCompletion(String systemPrompt, String userPrompt) {
+        return chatCompletion(systemPrompt, userPrompt, true);
+    }
+
+    String chatCompletion(String systemPrompt, String userPrompt, boolean allow429Retry) {
         HttpRequest request = buildRequest(systemPrompt, userPrompt);
+        HttpResponse<String> response = executeOnce(request);
+
+        int statusCode = response.statusCode();
+        if (statusCode == 429 && allow429Retry) {
+            long waitSeconds = parseRetryAfterSeconds(response);
+            log.warn("LLM returned HTTP 429; waiting {}s before single retry", waitSeconds);
+            sleepSeconds(waitSeconds);
+            response = executeOnce(request);
+            statusCode = response.statusCode();
+        }
+
+        if (statusCode < 200 || statusCode >= 300) {
+            log.warn("LLM returned non-2xx HTTP status: {}", statusCode);
+            throw unavailable();
+        }
+
+        return extractContent(response.body());
+    }
+
+    private HttpResponse<String> executeOnce(HttpRequest request) {
         CompletableFuture<HttpResponse<String>> future =
                 httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-
-        HttpResponse<String> response;
         try {
-            response = future.get(timeoutSeconds, TimeUnit.SECONDS);
+            return future.get(timeoutSeconds, TimeUnit.SECONDS);
         } catch (TimeoutException ex) {
             future.cancel(true);
             log.warn("LLM request timed out after {}s", timeoutSeconds);
@@ -83,14 +105,35 @@ public class LlmClient {
             log.warn("LLM request failed ({})", ex.getClass().getSimpleName());
             throw unavailable();
         }
+    }
 
-        int statusCode = response.statusCode();
-        if (statusCode < 200 || statusCode >= 300) {
-            log.warn("LLM returned non-2xx HTTP status: {}", statusCode);
+    static long parseRetryAfterSeconds(HttpResponse<?> response) {
+        String header = response.headers().firstValue("Retry-After").orElse(null);
+        if (header == null || header.isBlank()) {
+            return 1L;
+        }
+        try {
+            long seconds = Long.parseLong(header.trim());
+            if (seconds < 0) {
+                return 1L;
+            }
+            return Math.min(seconds, 3L);
+        } catch (NumberFormatException ex) {
+            return 1L;
+        }
+    }
+
+    private static void sleepSeconds(long seconds) {
+        if (seconds <= 0) {
+            return;
+        }
+        try {
+            TimeUnit.SECONDS.sleep(seconds);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            log.warn("Interrupted while waiting for Retry-After");
             throw unavailable();
         }
-
-        return extractContent(response.body());
     }
 
     private HttpRequest buildRequest(String systemPrompt, String userPrompt) {
