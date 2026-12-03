@@ -1,10 +1,10 @@
 # Bài làm Applied AI
 
-Họ tên:Lê Duy Minh
+Họ tên: Lê Duy Minh
 Mã sinh viên: B24DTCN368
-Lớp:CNTT1
-Repository:
-Công cụ AI đã dùng (ví dụ ChatGPT, Gemini, Claude, Copilot):
+Lớp: CNTT1
+Repository: https://github.com/ldm20032006/HN-KS24--CNTT1_AppliedAI_DanhGiaNangLuc
+Công cụ AI đã dùng (ví dụ ChatGPT, Gemini, Claude, Copilot): Gemini (Google Antigravity)
 
 ## 1. Nhật ký dùng AI (Mục 4.4 – tối thiểu 5 dòng, mỗi dòng đủ 4 cột)
 
