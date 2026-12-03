@@ -1,8 +1,8 @@
 # Bài làm Applied AI
 
-Họ tên:
-Mã sinh viên:
-Lớp:
+Họ tên:Lê Duy Minh
+Mã sinh viên: B24DTCN368
+Lớp:CNTT1
 Repository:
 Công cụ AI đã dùng (ví dụ ChatGPT, Gemini, Claude, Copilot):
 
