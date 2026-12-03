@@ -3,6 +3,7 @@ package vn.rikkei.helpdesk.ai;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import vn.rikkei.helpdesk.article.Article;
@@ -18,16 +19,24 @@ public class TriageService {
     private final ArticleRepository articleRepository;
     private final LlmClient llmClient;
     private final TriageOutputSanitizer sanitizer;
+    private final TriageCache triageCache;
 
     public TriageService(ArticleRepository articleRepository,
                          LlmClient llmClient,
-                         TriageOutputSanitizer sanitizer) {
+                         TriageOutputSanitizer sanitizer,
+                         TriageCache triageCache) {
         this.articleRepository = articleRepository;
         this.llmClient = llmClient;
         this.sanitizer = sanitizer;
+        this.triageCache = triageCache;
     }
 
     public TriageResponse triage(TriageRequest req) {
+        Optional<TriageResponse> cached = triageCache.get(req.subject(), req.body());
+        if (cached.isPresent()) {
+            return cached.get();
+        }
+
         // Nạp toàn bộ bài viết 1 lần (không truy vấn từng id, không giữ transaction khi gọi HTTP).
         List<Article> allArticles = articleRepository.findAllByOrderByIdAsc();
         Map<Long, Article> articlesById = new LinkedHashMap<>();
@@ -42,7 +51,9 @@ public class TriageService {
             try {
                 // Chỉ cho phép retry 429 ở lần đầu để độc lập với retry JSON hỏng, tránh cộng dồn nhiều lần gọi
                 String content = llmClient.chatCompletion(systemPrompt, userPrompt, attempt == 1);
-                return sanitizer.sanitize(content, articlesById, llmClient.getModel());
+                TriageResponse result = sanitizer.sanitize(content, articlesById, llmClient.getModel());
+                triageCache.put(req.subject(), req.body(), result);
+                return result;
             } catch (BadAiOutputException ex) {
                 if (attempt == 2) {
                     throw new BusinessException(HttpStatus.BAD_GATEWAY, "AI_BAD_OUTPUT", AI_BAD_OUTPUT_MESSAGE);

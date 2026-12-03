@@ -409,4 +409,70 @@ class AiTriageTest {
 
         assertThat(requestCount.get()).isEqualTo(2);
     }
+
+    @Test
+    void l_cacheCungNoiDungKhacHoaThuongKhongGoiLaiVaNoiDungKhacGoiMoi() throws Exception {
+        responder = call -> okCompletion("{\"category\":\"BILLING\",\"priority\":\"LOW\",\"articleIds\":[],\"replyDraft\":\"Hoá đơn lần " + call + "\"}");
+
+        mvc.perform(post("/api/ai/triage")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(triageRequestJson("Lỗi xuất hoá đơn VAT", "Tôi chưa nhận được hoá đơn VAT qua email.")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.replyDraft").value("Hoá đơn lần 1"));
+        assertThat(requestCount.get()).isEqualTo(1);
+
+        // Cùng nội dung nhưng khác hoa/thường và có khoảng trắng đầu cuối -> trả cache, không gọi LLM
+        mvc.perform(post("/api/ai/triage")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(triageRequestJson("  LỖI XUẤT HOÁ ĐƠN VAT  ", "  tôi chưa nhận được hoá đơn vat qua email.  ")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.replyDraft").value("Hoá đơn lần 1"));
+        assertThat(requestCount.get()).isEqualTo(1);
+
+        // Nội dung khác -> gọi LLM mới
+        mvc.perform(post("/api/ai/triage")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(triageRequestJson("Đổi địa chỉ giao hàng", "Cho tôi đổi địa chỉ nhận đơn #C99.")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.replyDraft").value("Hoá đơn lần 2"));
+        assertThat(requestCount.get()).isEqualTo(2);
+    }
+
+    @Test
+    void m_khongCacheKetQuaLoi502Va503() throws Exception {
+        // 503 không được cache
+        responder = call -> new FakeReply(500, "{\"error\":\"down\"}");
+        mvc.perform(post("/api/ai/triage")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(triageRequestJson("Kiểm tra không cache 503", "Nội dung lỗi mạng tạm thời.")))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error").value("AI_UNAVAILABLE"));
+        assertThat(requestCount.get()).isEqualTo(1);
+
+        responder = call -> okCompletion("{\"category\":\"TECHNICAL\",\"priority\":\"MEDIUM\",\"articleIds\":[],\"replyDraft\":\"Đã phục hồi\"}");
+        mvc.perform(post("/api/ai/triage")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(triageRequestJson("Kiểm tra không cache 503", "Nội dung lỗi mạng tạm thời.")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.replyDraft").value("Đã phục hồi"));
+        assertThat(requestCount.get()).isEqualTo(2);
+
+        // 502 không được cache
+        requestCount.set(0);
+        responder = call -> okCompletion("khong phai json");
+        mvc.perform(post("/api/ai/triage")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(triageRequestJson("Kiểm tra không cache 502", "Nội dung phản hồi hỏng tạm thời.")))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.error").value("AI_BAD_OUTPUT"));
+        assertThat(requestCount.get()).isEqualTo(2);
+
+        responder = call -> okCompletion("{\"category\":\"SHIPPING\",\"priority\":\"LOW\",\"articleIds\":[],\"replyDraft\":\"Đã hợp lệ\"}");
+        mvc.perform(post("/api/ai/triage")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(triageRequestJson("Kiểm tra không cache 502", "Nội dung phản hồi hỏng tạm thời.")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.replyDraft").value("Đã hợp lệ"));
+        assertThat(requestCount.get()).isEqualTo(3);
+    }
 }
